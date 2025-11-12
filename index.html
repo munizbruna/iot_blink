@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Controle de Lâmpadas</title>
+  <!-- Carrega a biblioteca Paho MQTT -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      background-color: #f0f2f5;
+      margin: 0;
+      padding: 20px;
+      box-sizing: border-box;
+      color: #333;
+      gap: 20px; /* Espaço entre os elementos */
+    }
+    h1 {
+      color: #111;
+      margin: 0;
+      text-align: center;
+    }
+    
+    /* Estilo dos Cards */
+    .lamp-card {
+      background-color: #fff;
+      border-radius: 10px;
+      padding: 20px;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+      width: 90%;
+      max-width: 350px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .lamp-card h2 {
+      margin-top: 0;
+      margin-bottom: 20px;
+      color: #222;
+    }
+
+    /* Container dos botões dentro do card */
+    .button-container {
+      display: flex;
+      gap: 15px; /* Espaço entre os botões */
+      width: 100%;
+    }
+    
+    /* Estilo dos botões */
+    button {
+      font-size: 1.1rem; /* Tamanho um pouco menor */
+      padding: 15px 0;   /* Padding vertical, 0 horizontal (flex fará o resto) */
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      color: white;
+      transition: transform 0.1s ease;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+      flex: 1; /* Faz os botões dividirem o espaço */
+    }
+    button:active {
+      transform: scale(0.95);
+    }
+    
+    /* Cores dos botões */
+    button[data-state='on'] {
+      background-color: #4CAF50; /* Verde */
+    }
+    button[data-state='off'] {
+      background-color: #f44336; /* Vermelho */
+    }
+    
+    /* Div de Status */
+    #status {
+      margin-top: 10px;
+      font-size: 1.1rem;
+      font-style: italic;
+      color: #555;
+      text-align: center;
+    }
+
+    /* Estilo da Notificação */
+    #notificacao {
+      display: none;
+      position: fixed;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 10px 20px;
+      border-radius: 5px;
+      color: white;
+      font-weight: bold;
+      z-index: 1000;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>Controle de Lâmpadas (ESP8266)</h1>
+
+  <!-- Div para notificações -->
+  <div id="notificacao"></div>
+
+  <!-- Card para a Sala -->
+  <div class="lamp-card">
+    <h2>Sala (led)</h2>
+    <div class="button-container">
+      <button class="btnControl" data-lamp="led" data-state="on">LIGAR</button>
+      <button class="btnControl" data-lamp="led" data-state="off">DESLIGAR</button>
+    </div>
+  </div>
+
+  <!-- Card para a Cozinha -->
+  <div class="lamp-card">
+    <h2>Cozinha (controle)</h2>
+    <div class="button-container">
+      <button class="btnControl" data-lamp="controle" data-state="on">LIGAR</button>
+      <button class="btnControl" data-lamp="controle" data-state="off">DESLIGAR</button>
+    </div>
+  </div>
+  
+  <!-- Status (será substituído pela notificação) -->
+  <div id="status">Conectando ao broker...</div>
+
+  <script>
+    let clienteWeb = null;
+    const statusDiv = document.getElementById('status'); // Pega a div de status
+
+    // Função de Notificação (do seu código)
+    function mostrarNotificacao(mensagem, cor = "#2ecc71") {
+      const notif = document.getElementById("notificacao");
+      notif.textContent = mensagem;
+      notif.style.backgroundColor = cor;
+      notif.style.display = "block";
+
+      // Atualiza o status local também
+      statusDiv.textContent = mensagem;
+
+      setTimeout(() => {
+        notif.style.display = "none";
+      }, 5000); // 5 segundos
+    }
+
+    // --- Conexão MQTT (do seu código) ---
+    const clientId = 'EspWeb_' + Math.floor(Math.random() * 900) + 100;
+    
+    // --- ATENÇÃO ---
+    // O ESP (C++) conecta na porta TCP 15924.
+    // O Navegador (este JS) precisa de uma porta WEB-SOCKET.
+    // O valor 8080 é um palpite. Você precisa configurar seu broker
+    // (ex: Mosquitto) para ter uma porta de WebSocket e informar aqui.
+
+    const BROKER_HOST = "broker.hivemq.com"; // "broker.hivemq.com";
+    const BROKER_PORT = 8884; // <-- PALPITE! Mude para sua porta de WebSocket.
+
+    clienteWeb = new Paho.MQTT.Client(BROKER_HOST, BROKER_PORT, clientId);
+
+    clienteWeb.connect({
+      useSSL: true, // Provavelmente é 'false' se a porta C++ é 15924 (sem SSL)
+      onSuccess: function () {
+        mostrarNotificacao(`✅ Conectado ao Broker ${BROKER_HOST}`);
+        clienteWeb.subscribe('led/ligar');
+        // Não precisamos nos inscrever em nada, apenas publicar
+      },
+      onFailure: function () {
+        mostrarNotificacao('❌ Falha na conexão com o Broker', '#e74c3c');
+      }
+    });
+
+    // --- Lógica de Controle (Adaptada) ---
+    document.querySelectorAll('.btnControl').forEach(button => {
+      button.addEventListener('click', () => {
+        
+        // Verifica se o cliente está conectado
+        if (!clienteWeb || !clienteWeb.isConnected()) {
+          mostrarNotificacao('❌ Cliente não está conectado ao Broker.', '#e74c3c');
+          return;
+        }
+
+        const lampId = button.dataset.lamp;   // Pega 'led' ou 'controle'
+        const newState = button.dataset.state; // Pega 'on' ou 'off'
+
+        // Monta o payload (o mesmo que o seu exemplo JS)
+        const payload = JSON.stringify({
+          lampada: lampId,
+          comando: newState
+        });
+
+        // Monta o tópico (o mesmo que o seu exemplo JS)
+        const topic = `led/ligar`;
+        const mensagem = new Paho.MQTT.Message(payload);
+        mensagem.destinationName = topic;
+        
+        // Envia a mensagem
+        clienteWeb.send(mensagem);
+
+        // Feedback visual
+        mostrarNotificacao(`Comando enviado: ${lampId} -> ${newState}`);
+      });
+    });
+
+  </script>
+</body>
+</html>
